@@ -216,7 +216,14 @@ const MODEL_PRESETS = [
     arch: { type: "moe", num_layers: 48, kv_layers: 12, hidden_size: 2048, num_heads: 16, num_kv_heads: 2, head_dim: 256, intermediate_size: 5120, vocab_size: 151936, max_position_embeddings: 262144, attention_type: "hybrid", num_experts: 512, num_experts_per_token: 10 },
   },
 
-  // --- Qwen 3.5 family (hybrid: 1/4 layers are full attention) ---
+  // --- Qwen 3.5 family (hybrid: 1/4 layers are full attention, head_dim=256) ---
+  {
+    id: "qwen3.5-0.8b",
+    name: "Qwen 3.5 0.8B (hybrid)",
+    provider: "Alibaba",
+    parameters: 0.87e9,
+    arch: { type: "dense", num_layers: 24, kv_layers: 6, hidden_size: 1024, num_heads: 8, num_kv_heads: 2, head_dim: 256, intermediate_size: 3584, vocab_size: 248320, max_position_embeddings: 262144, attention_type: "hybrid" },
+  },
   {
     id: "qwen3.5-2b",
     name: "Qwen 3.5 2B (hybrid)",
@@ -232,11 +239,42 @@ const MODEL_PRESETS = [
     arch: { type: "dense", num_layers: 32, kv_layers: 8, hidden_size: 2560, num_heads: 16, num_kv_heads: 4, head_dim: 256, intermediate_size: 9216, vocab_size: 248320, max_position_embeddings: 262144, attention_type: "hybrid" },
   },
   {
+    id: "qwen3.5-9b",
+    name: "Qwen 3.5 9B (hybrid)",
+    provider: "Alibaba",
+    parameters: 10.0e9,
+    arch: { type: "dense", num_layers: 32, kv_layers: 8, hidden_size: 4096, num_heads: 16, num_kv_heads: 4, head_dim: 256, intermediate_size: 12288, vocab_size: 248320, max_position_embeddings: 262144, attention_type: "hybrid" },
+  },
+  {
     id: "qwen3.5-27b",
     name: "Qwen 3.5 27B (hybrid)",
     provider: "Alibaba",
     parameters: 27.4e9,
     arch: { type: "dense", num_layers: 64, kv_layers: 16, hidden_size: 5120, num_heads: 24, num_kv_heads: 4, head_dim: 256, intermediate_size: 17408, vocab_size: 248320, max_position_embeddings: 262144, attention_type: "hybrid" },
+  },
+  {
+    id: "qwen3.5-35b-a3b",
+    name: "Qwen 3.5 35B-A3B (MoE, hybrid)",
+    provider: "Alibaba",
+    parameters: 35e9,
+    active_parameters: 3e9,
+    arch: { type: "moe", num_layers: 40, kv_layers: 10, hidden_size: 2048, num_heads: 16, num_kv_heads: 2, head_dim: 256, intermediate_size: 512, vocab_size: 248320, max_position_embeddings: 262144, attention_type: "hybrid", num_experts: 256, num_experts_per_token: 8 },
+  },
+  {
+    id: "qwen3.5-122b-a10b",
+    name: "Qwen 3.5 122B-A10B (MoE, hybrid)",
+    provider: "Alibaba",
+    parameters: 122e9,
+    active_parameters: 10e9,
+    arch: { type: "moe", num_layers: 48, kv_layers: 12, hidden_size: 3072, num_heads: 32, num_kv_heads: 2, head_dim: 256, intermediate_size: 1024, vocab_size: 248320, max_position_embeddings: 262144, attention_type: "hybrid", num_experts: 256, num_experts_per_token: 8 },
+  },
+  {
+    id: "qwen3.5-397b-a17b",
+    name: "Qwen 3.5 397B-A17B (MoE, hybrid)",
+    provider: "Alibaba",
+    parameters: 397e9,
+    active_parameters: 17e9,
+    arch: { type: "moe", num_layers: 60, kv_layers: 15, hidden_size: 4096, num_heads: 32, num_kv_heads: 2, head_dim: 256, intermediate_size: 1024, vocab_size: 248320, max_position_embeddings: 262144, attention_type: "hybrid", num_experts: 512, num_experts_per_token: 10 },
   },
 
   // --- DeepSeek family ---
