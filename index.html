@@ -1,0 +1,567 @@
+<!doctype html>
+<html lang="en" class="h-full">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <!-- Primary SEO -->
+    <title>vLLM VRAM Calculator — GPU Memory Estimator for LLM Serving</title>
+    <meta
+      name="description"
+      content="Calculate how much VRAM you need to serve LLMs with vLLM. Enter your model, quantization (AWQ, GPTQ, FP8), and context length to get weights, KV cache, and max concurrent request estimates for any NVIDIA, AMD, or Apple GPU."
+    />
+    <meta name="keywords" content="vLLM, VRAM calculator, GPU memory LLM, KV cache, LLM serving, FlashAttention, PagedAttention, AWQ, GPTQ, FP8, quantization, Llama, Qwen, Mistral, DeepSeek, concurrent requests, GPU memory calculator" />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://vllm-calculator.github.io/" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://vllm-calculator.github.io/" />
+    <meta property="og:site_name" content="vLLM VRAM Calculator" />
+    <meta property="og:title" content="vLLM VRAM Calculator — GPU Memory Estimator for LLM Serving" />
+    <meta property="og:description" content="Calculate weights, KV cache, activations, and max concurrent requests for any LLM on any GPU. Supports AWQ, GPTQ, FP8, GQA, MLA, FlashAttention, and PagedAttention." />
+    <meta property="og:image" content="https://vllm-calculator.github.io/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="vLLM VRAM Calculator — interactive GPU memory estimator" />
+    <meta property="og:locale" content="en_US" />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="vLLM VRAM Calculator — GPU Memory Estimator for LLM Serving" />
+    <meta name="twitter:description" content="Calculate weights, KV cache, and max concurrent requests for Llama, Qwen, Mistral, DeepSeek and more on any GPU." />
+    <meta name="twitter:image" content="https://vllm-calculator.github.io/og-image.png" />
+
+    <!-- PWA / browser chrome -->
+    <meta name="theme-color" content="#0b0d12" />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="manifest" href="site.webmanifest" />
+
+    <!-- JSON-LD structured data -->
+    <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "vLLM VRAM Calculator",
+      "url": "https://vllm-calculator.github.io/",
+      "description": "Interactive calculator that estimates GPU VRAM requirements for serving large language models with vLLM. Computes model weight memory, KV cache size, activation memory, and maximum concurrent request capacity for a given quantization scheme, context length, and GPU.",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Any",
+      "browserRequirements": "Requires JavaScript",
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "USD"
+      },
+      "featureList": [
+        "50+ LLM model presets (Llama, Qwen, Mistral, DeepSeek, Gemma, Phi, GLM)",
+        "60+ GPU presets (NVIDIA consumer, workstation, and datacenter; AMD; Apple Silicon)",
+        "Quantization support: FP32, FP16, BF16, FP8, INT8, AWQ, GPTQ, INT4, GGUF",
+        "KV cache quantization (FP16, BF16, FP8, INT8)",
+        "Attention method comparison: PagedAttention, FlashAttention 2, FlashAttention 3, xFormers, standard",
+        "Grouped-Query Attention (GQA) and Multi-head Latent Attention (MLA) aware",
+        "Hybrid attention model support (Qwen3.5, Qwen3-Next)",
+        "Tensor parallelism across multiple GPUs",
+        "Maximum concurrent request calculation"
+      ],
+      "keywords": "vLLM, VRAM, GPU memory, LLM serving, KV cache, FlashAttention, PagedAttention, AWQ, GPTQ, quantization"
+    }
+    </script>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg: #0b0d12;
+        --panel: #11141b;
+        --panel-2: #161a23;
+        --border: #232936;
+        --text: #e6e9ef;
+        --muted: #8a93a6;
+        --accent: #7c5cff;
+        --accent-2: #22d3ee;
+        --good: #34d399;
+        --warn: #fbbf24;
+        --bad: #f87171;
+      }
+      html,
+      body {
+        font-family: "Inter", system-ui, -apple-system, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+      }
+      .mono {
+        font-family: "JetBrains Mono", monospace;
+      }
+      .gradient-text {
+        background: linear-gradient(90deg, #7c5cff 0%, #22d3ee 100%);
+        -webkit-background-clip: text;
+        background-clip: text;
+        color: transparent;
+      }
+      .card {
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0));
+        border: 1px solid var(--border);
+        border-radius: 16px;
+      }
+      .input,
+      .select {
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        color: var(--text);
+        border-radius: 10px;
+        padding: 0.65rem 0.85rem;
+        font-size: 0.95rem;
+        width: 100%;
+        transition: border-color 0.15s, box-shadow 0.15s;
+      }
+      .input:focus,
+      .select:focus {
+        outline: none;
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px rgba(124, 92, 255, 0.18);
+      }
+      .label {
+        font-size: 0.8rem;
+        color: var(--muted);
+        font-weight: 500;
+        margin-bottom: 0.35rem;
+        display: block;
+        letter-spacing: 0.01em;
+      }
+      .help {
+        font-size: 0.75rem;
+        color: var(--muted);
+        margin-top: 0.3rem;
+      }
+      .pill {
+        font-size: 0.7rem;
+        padding: 0.15rem 0.55rem;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--panel-2);
+        color: var(--muted);
+      }
+      .pill-good {
+        color: var(--good);
+        border-color: rgba(52, 211, 153, 0.4);
+        background: rgba(52, 211, 153, 0.08);
+      }
+      .pill-warn {
+        color: var(--warn);
+        border-color: rgba(251, 191, 36, 0.4);
+        background: rgba(251, 191, 36, 0.08);
+      }
+      .pill-bad {
+        color: var(--bad);
+        border-color: rgba(248, 113, 113, 0.4);
+        background: rgba(248, 113, 113, 0.08);
+      }
+      .bar-track {
+        height: 14px;
+        background: var(--panel-2);
+        border: 1px solid var(--border);
+        border-radius: 999px;
+        overflow: hidden;
+        position: relative;
+      }
+      .seg {
+        height: 100%;
+        display: inline-block;
+      }
+      .seg-weights {
+        background: linear-gradient(90deg, #7c5cff, #6366f1);
+      }
+      .seg-kv {
+        background: linear-gradient(90deg, #22d3ee, #06b6d4);
+      }
+      .seg-act {
+        background: linear-gradient(90deg, #f59e0b, #f97316);
+      }
+      .seg-overhead {
+        background: linear-gradient(90deg, #64748b, #475569);
+      }
+      .swatch {
+        width: 10px;
+        height: 10px;
+        border-radius: 3px;
+        display: inline-block;
+        margin-right: 6px;
+      }
+      details summary {
+        list-style: none;
+        cursor: pointer;
+      }
+      details summary::-webkit-details-marker {
+        display: none;
+      }
+      .glow {
+        background: radial-gradient(
+          1200px 400px at 50% -10%,
+          rgba(124, 92, 255, 0.15),
+          rgba(34, 211, 238, 0.05) 40%,
+          transparent 70%
+        );
+      }
+      .badge {
+        font-size: 0.7rem;
+        padding: 0.2rem 0.5rem;
+        border-radius: 6px;
+        background: rgba(124, 92, 255, 0.12);
+        color: #b1a1ff;
+        border: 1px solid rgba(124, 92, 255, 0.25);
+      }
+      input[type="range"] {
+        -webkit-appearance: none;
+        height: 6px;
+        background: var(--panel-2);
+        border-radius: 999px;
+        border: 1px solid var(--border);
+      }
+      input[type="range"]::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: var(--accent);
+        cursor: pointer;
+        border: 2px solid white;
+      }
+      .scrollx::-webkit-scrollbar {
+        height: 6px;
+      }
+      .scrollx::-webkit-scrollbar-thumb {
+        background: var(--border);
+        border-radius: 999px;
+      }
+    </style>
+  </head>
+  <body class="min-h-full">
+    <div class="glow">
+      <header class="max-w-6xl mx-auto px-6 pt-12 pb-6">
+        <div class="flex items-center justify-between gap-4 flex-wrap">
+          <div class="flex items-center gap-3">
+            <div
+              class="w-10 h-10 rounded-xl flex items-center justify-center"
+              style="background: linear-gradient(135deg, #7c5cff, #22d3ee)"
+              aria-hidden="true"
+            >
+              <svg
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="white"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <rect x="3" y="6" width="18" height="12" rx="2" />
+                <path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10" />
+              </svg>
+            </div>
+            <div>
+              <h1 class="text-2xl font-bold tracking-tight">vLLM VRAM Calculator</h1>
+              <p class="text-sm text-[color:var(--muted)]">
+                Estimate GPU memory requirements — weights, KV cache, and max concurrent requests — for vLLM LLM serving
+              </p>
+            </div>
+          </div>
+          <a
+            href="https://github.com/vllm-project/vllm"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="pill flex items-center gap-2 hover:text-white"
+            aria-label="vLLM project on GitHub (opens in new tab)"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false">
+              <path
+                d="M12 .5C5.65.5.5 5.65.5 12.02c0 5.08 3.29 9.39 7.86 10.92.58.11.79-.25.79-.56v-2.16c-3.2.7-3.87-1.37-3.87-1.37-.52-1.31-1.27-1.66-1.27-1.66-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.75 2.69 1.25 3.34.96.1-.74.4-1.25.72-1.54-2.55-.29-5.24-1.27-5.24-5.66 0-1.25.45-2.27 1.18-3.07-.12-.29-.51-1.46.11-3.04 0 0 .96-.31 3.15 1.17a10.97 10.97 0 0 1 5.74 0c2.18-1.48 3.14-1.17 3.14-1.17.62 1.58.23 2.75.11 3.04.74.8 1.18 1.82 1.18 3.07 0 4.4-2.69 5.36-5.25 5.65.41.35.78 1.05.78 2.12v3.14c0 .31.21.68.8.56 4.56-1.53 7.85-5.84 7.85-10.91C23.5 5.65 18.35.5 12 .5Z"
+              />
+            </svg>
+            vllm-project/vllm
+          </a>
+        </div>
+      </header>
+
+      <main class="max-w-6xl mx-auto px-6 pb-20" aria-label="VRAM calculator">
+        <div class="grid lg:grid-cols-3 gap-6">
+          <!-- Left column: configuration -->
+          <section class="lg:col-span-2 space-y-6">
+            <!-- Model -->
+            <div class="card p-5">
+              <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-2">
+                  <h2 class="text-lg font-semibold">Model</h2>
+                  <span class="badge">step 1</span>
+                </div>
+                <div class="flex items-center gap-2 text-xs text-[color:var(--muted)]">
+                  <input id="custom-model" type="checkbox" class="accent-[color:var(--accent)]" />
+                  <label for="custom-model">Custom architecture</label>
+                </div>
+              </div>
+
+              <div class="grid sm:grid-cols-2 gap-4" id="preset-fields">
+                <div class="sm:col-span-2">
+                  <label class="label">Preset</label>
+                  <select id="model-select" class="select"></select>
+                  <div class="help" id="model-help"></div>
+                </div>
+              </div>
+
+              <div class="grid sm:grid-cols-2 gap-4 mt-4 hidden" id="custom-fields">
+                <div>
+                  <label class="label">Parameters (e.g. 8B → 8e9)</label>
+                  <input id="custom-params" class="input mono" type="text" value="8e9" />
+                </div>
+                <div>
+                  <label class="label">Layers</label>
+                  <input id="custom-layers" class="input mono" type="number" value="32" />
+                </div>
+                <div>
+                  <label class="label">Hidden size</label>
+                  <input id="custom-hidden" class="input mono" type="number" value="4096" />
+                </div>
+                <div>
+                  <label class="label">Attention heads</label>
+                  <input id="custom-heads" class="input mono" type="number" value="32" />
+                </div>
+                <div>
+                  <label class="label">KV heads (GQA → fewer)</label>
+                  <input id="custom-kv-heads" class="input mono" type="number" value="8" />
+                </div>
+                <div>
+                  <label class="label">Head dim</label>
+                  <input id="custom-head-dim" class="input mono" type="number" value="128" />
+                </div>
+                <div>
+                  <label class="label">FFN intermediate size</label>
+                  <input id="custom-intermediate" class="input mono" type="number" value="14336" />
+                </div>
+                <div>
+                  <label class="label">Vocab size</label>
+                  <input id="custom-vocab" class="input mono" type="number" value="128256" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Inference -->
+            <div class="card p-5">
+              <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-2">
+                  <h2 class="text-lg font-semibold">Quantization & Context</h2>
+                  <span class="badge">step 2</span>
+                </div>
+              </div>
+
+              <div class="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <label class="label">Weight quantization</label>
+                  <select id="weight-quant" class="select">
+                    <option value="fp32">FP32 — full precision (4 B/param)</option>
+                    <option value="fp16" selected>FP16 — half precision (2 B/param)</option>
+                    <option value="bf16">BF16 — bfloat16 (2 B/param)</option>
+                    <option value="fp8">FP8 — 8-bit float (1 B/param)</option>
+                    <option value="int8">INT8 — 8-bit integer (1 B/param)</option>
+                    <option value="awq">AWQ — 4-bit activation-aware (0.5 B/param)</option>
+                    <option value="gptq">GPTQ — 4-bit (0.5 B/param)</option>
+                    <option value="int4">INT4 — 4-bit (0.5 B/param)</option>
+                    <option value="gguf_q4">GGUF Q4 (0.5 B/param)</option>
+                    <option value="gguf_q8">GGUF Q8 (1 B/param)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="label">KV cache precision</label>
+                  <select id="kv-quant" class="select">
+                    <option value="fp16" selected>FP16 (2 B)</option>
+                    <option value="bf16">BF16 (2 B)</option>
+                    <option value="fp8">FP8 (1 B)</option>
+                    <option value="int8">INT8 (1 B)</option>
+                    <option value="fp32">FP32 (4 B)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="label">Context length (tokens)</label>
+                  <input id="context-length" class="input mono" type="number" value="4096" min="128" step="128" />
+                  <div class="help" id="context-help">Per-request sequence length (input + output).</div>
+                </div>
+                <div>
+                  <label class="label">Attention method</label>
+                  <select id="attention" class="select">
+                    <option value="paged" selected>PagedAttention (vLLM default)</option>
+                    <option value="flash2">FlashAttention 2</option>
+                    <option value="flash3">FlashAttention 3 (Hopper)</option>
+                    <option value="xformers">xFormers memory-efficient</option>
+                    <option value="standard">Standard (O(N²) memory)</option>
+                  </select>
+                  <div class="help" id="attention-help"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Hardware -->
+            <div class="card p-5">
+              <div class="flex items-center justify-between mb-4">
+                <div class="flex items-center gap-2">
+                  <h2 class="text-lg font-semibold">Hardware</h2>
+                  <span class="badge">step 3</span>
+                </div>
+              </div>
+
+              <div class="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <label class="label">GPU preset</label>
+                  <select id="gpu-select" class="select"></select>
+                </div>
+                <div>
+                  <label class="label">Available VRAM (GB)</label>
+                  <input id="vram" class="input mono" type="number" value="24" min="1" step="1" />
+                  <div class="help">Per GPU. We assume tensor parallelism splits weights/KV across all GPUs.</div>
+                </div>
+                <div>
+                  <label class="label">Number of GPUs (tensor parallel)</label>
+                  <input id="num-gpus" class="input mono" type="number" value="1" min="1" max="32" />
+                </div>
+                <div>
+                  <label class="label">vLLM gpu_memory_utilization</label>
+                  <input id="util" class="input mono" type="number" value="0.9" min="0.5" max="0.98" step="0.01" />
+                  <div class="help">Fraction of VRAM vLLM is allowed to use (default 0.9).</div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Right column: results -->
+          <aside class="lg:col-span-1">
+            <div class="card p-5 sticky top-6">
+              <div class="flex items-center justify-between mb-4">
+                <h2 class="text-lg font-semibold">Result</h2>
+                <span id="status-pill" class="pill">—</span>
+              </div>
+
+              <div class="mb-4">
+                <div class="flex items-baseline justify-between">
+                  <div>
+                    <div class="text-xs text-[color:var(--muted)]">VRAM required (per GPU)</div>
+                    <div class="text-3xl font-bold mono" id="total-required">—</div>
+                  </div>
+                  <div class="text-right">
+                    <div class="text-xs text-[color:var(--muted)]">Available</div>
+                    <div class="text-base mono" id="total-available">—</div>
+                  </div>
+                </div>
+
+                <div class="bar-track mt-3" id="bar-track">
+                  <div id="bar-fill" class="flex h-full" style="width: 0%"></div>
+                </div>
+                <div class="flex flex-wrap gap-x-4 gap-y-1 mt-3 text-xs text-[color:var(--muted)]">
+                  <span><span class="swatch seg-weights"></span>weights</span>
+                  <span><span class="swatch seg-kv"></span>kv cache</span>
+                  <span><span class="swatch seg-act"></span>activations</span>
+                  <span><span class="swatch seg-overhead"></span>overhead</span>
+                </div>
+              </div>
+
+              <div class="space-y-2 text-sm" id="breakdown">
+                <div class="flex justify-between">
+                  <span class="text-[color:var(--muted)]">Weights</span>
+                  <span class="mono" id="b-weights">—</span>
+                </div>
+                <div class="flex justify-between">
+                  <span class="text-[color:var(--muted)]">KV cache</span>
+                  <span class="mono" id="b-kv">—</span>
+                </div>
+                <div class="flex justify-between">
+                  <span class="text-[color:var(--muted)]">Activations</span>
+                  <span class="mono" id="b-act">—</span>
+                </div>
+                <div class="flex justify-between">
+                  <span class="text-[color:var(--muted)]">Overhead (CUDA + framework)</span>
+                  <span class="mono" id="b-overhead">—</span>
+                </div>
+              </div>
+
+              <hr class="border-[color:var(--border)] my-4" />
+
+              <div>
+                <div class="text-xs uppercase tracking-wider text-[color:var(--muted)] mb-2">Throughput</div>
+                <div class="flex items-baseline justify-between">
+                  <div class="text-sm">Concurrent requests</div>
+                  <div class="text-2xl font-bold mono" id="max-concurrent">—</div>
+                </div>
+                <div class="text-xs text-[color:var(--muted)] mt-1" id="max-concurrent-detail">
+                  Max parallel sequences that fit at the chosen context length.
+                </div>
+              </div>
+
+              <hr class="border-[color:var(--border)] my-4" />
+
+              <details class="text-xs">
+                <summary class="text-[color:var(--muted)] hover:text-white">Show formulas</summary>
+                <div class="mt-2 space-y-1 mono text-[color:var(--muted)]">
+                  <div>weights = N · bytes/param</div>
+                  <div>kv/token = 2 · L_kv · n_kv · d_h · bytes_kv</div>
+                  <div>kv = tokens_in_flight · kv/token</div>
+                  <div>act ≈ B · S · (h + h_ff) · b_act</div>
+                  <div>overhead ≈ 8% · (w + kv + act) + 1.5 GB·GPUs + AWQ/CUDA-graph</div>
+                </div>
+                <div class="mt-2 text-[color:var(--muted)]">
+                  L_kv counts only KV-bearing layers — for hybrid models it is &lt; L.
+                </div>
+              </details>
+            </div>
+          </aside>
+        </div>
+
+        <!-- Detail strip -->
+        <section class="card p-5 mt-6">
+          <div class="grid md:grid-cols-3 gap-6">
+            <div>
+              <div class="text-xs uppercase tracking-wider text-[color:var(--muted)] mb-2">KV cache per token</div>
+              <div class="text-xl mono" id="kv-per-token">—</div>
+              <div class="help" id="kv-per-token-help"></div>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider text-[color:var(--muted)] mb-2">Architecture</div>
+              <div class="text-sm" id="arch-summary">—</div>
+            </div>
+            <div>
+              <div class="text-xs uppercase tracking-wider text-[color:var(--muted)] mb-2">Notes</div>
+              <div class="text-sm text-[color:var(--muted)]" id="notes">—</div>
+            </div>
+          </div>
+        </section>
+
+      </main>
+    </div>
+
+    <footer class="max-w-6xl mx-auto px-6 pb-10 text-center text-xs text-[color:var(--muted)]">
+      <p>
+        Estimates only — actual VRAM depends on driver version, vLLM release, batch shape, and chunked prefill settings.
+      </p>
+      <p class="mt-1">
+        Methodology: NVIDIA LLM inference notes, the vLLM
+        <a class="underline hover:text-white" href="https://docs.vllm.ai/en/latest/design/paged_attention/" target="_blank" rel="noopener noreferrer">PagedAttention</a>
+        design doc, and the FlashAttention&nbsp;2/3 papers. Calibrated against vLLM&nbsp;0.21+&nbsp;logs.
+      </p>
+      <p class="mt-2">
+        <a class="underline hover:text-white" href="https://github.com/vllm-project/vllm" target="_blank" rel="noopener noreferrer">vLLM</a>
+        &nbsp;·&nbsp;
+        <a class="underline hover:text-white" href="https://github.com/Tugaytalha/vllm-vram-calculator" target="_blank" rel="noopener noreferrer">reference calculator</a>
+        &nbsp;·&nbsp;
+        <a class="underline hover:text-white" href="https://arxiv.org/abs/2309.06180" target="_blank" rel="noopener noreferrer">PagedAttention paper</a>
+      </p>
+    </footer>
+
+    <script src="js/models.js"></script>
+    <script src="js/calculator.js"></script>
+    <script src="js/app.js"></script>
+  </body>
+</html>

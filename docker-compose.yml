@@ -1,0 +1,17 @@
+# Local debugging setup. The bind mounts override the files baked into the
+# image so edits to index.html or js/*.js are picked up on the next browser
+# refresh — no rebuild needed.
+#
+# Run:  docker compose up
+# Open: http://localhost:8080
+
+services:
+  vllm-calculator:
+    build: .
+    container_name: vllm-calculator
+    ports:
+      - "8080:80"
+    volumes:
+      - ./index.html:/usr/share/nginx/html/index.html:ro
+      - ./js:/usr/share/nginx/html/js:ro
+    restart: unless-stopped
