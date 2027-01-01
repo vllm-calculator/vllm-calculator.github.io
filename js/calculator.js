@@ -3,7 +3,8 @@
 // Formulas (NVIDIA / vLLM references):
 //   weights        = N_params * bytes_per_param
 //   kv_per_token   = 2 * num_layers * num_kv_heads * head_dim * bytes_per_kv
-//   kv_total       = total_tokens_in_flight * kv_per_token
+//                    (MLA, sliding-window and hybrid models: see arch.cache)
+//   kv_total       = concurrent_requests * kv_per_request(context_length)
 //   activations    ~ batch * seq * (hidden + intermediate) * bytes_act
 //                    (with attention-method dependent extra term)
 //   overhead       ~ 5% of (weights + kv + activations) + ~1 GB CUDA context
@@ -75,18 +76,31 @@ function weightMemoryGB(numParameters, quant) {
   return (numParameters * bytesPerParam) / BYTES_PER_GB;
 }
 
+// Cache layout as groups of layers; the fields are documented in models.js.
+// Models without an explicit layout store K and V for every layer and token.
+function kvLayout(arch) {
+  return arch.cache || [{ layers: arch.num_layers, dim: 2 * arch.num_kv_heads * arch.head_dim }];
+}
+
+// Cache held by one running request with `tokens` tokens. Sliding-window
+// layers stop growing at their window; recurrent state never grows.
+function kvPerRequestBytes(arch, kvQuant, tokens) {
+  let total = 0;
+  for (const group of kvLayout(arch)) {
+    if (group.state_bytes) {
+      total += group.layers * group.state_bytes;
+    } else {
+      const perToken = group.bytes || group.dim * KV_BYTES[kvQuant];
+      total += group.layers * perToken * Math.min(tokens, group.window || Infinity);
+    }
+  }
+  return total;
+}
+
+// Cache growth per additional token once every sliding window is full.
 function kvCachePerTokenBytes(arch, kvQuant) {
-  const bytesPerKv = KV_BYTES[kvQuant];
-  // For MLA models (DeepSeek), the cache is the compressed latent rather than
-  // num_kv_heads * head_dim — head_dim already encodes the compressed dim in
-  // our preset, and num_kv_heads is set to num_heads. The conservative formula
-  // still gives a sensible upper bound.
-  const hKv = arch.num_kv_heads * arch.head_dim;
-  // Hybrid models (Qwen3.5, Qwen3-Next) only store KV for the full-attention
-  // layers; linear-attention layers are recurrent and don't have a KV cache.
-  // arch.kv_layers overrides num_layers for these models.
-  const layers = arch.kv_layers != null ? arch.kv_layers : arch.num_layers;
-  return 2 * layers * hKv * bytesPerKv;
+  const growing = kvLayout(arch).filter((group) => !group.window && !group.state_bytes);
+  return kvPerRequestBytes({ cache: growing }, kvQuant, 1);
 }
 
 function activationMemoryGB(arch, batch, seqLen, weightQuant, attentionMethod) {
@@ -151,7 +165,7 @@ function calculateVRAM(config) {
 
   const kvPerTokenBytes = kvCachePerTokenBytes(arch, kvQuant);
   const totalTokens = concurrentRequests * contextLength;
-  const kvGB = (totalTokens * kvPerTokenBytes) / BYTES_PER_GB;
+  const kvGB = (concurrentRequests * kvPerRequestBytes(arch, kvQuant, contextLength)) / BYTES_PER_GB;
 
   // Activations are computed per request; in continuous batching only a small
   // working set is live at once. We size for a single forward pass at the
@@ -194,8 +208,7 @@ function maxConcurrentRequests(config, availableVRAMGB) {
   const budgetPerGPU = availableVRAMGB - fixedPerGPU;
   if (budgetPerGPU <= 0) return 0;
 
-  const kvPerRequestBytes = config.contextLength * single.kvPerTokenBytes;
-  const kvPerRequestGB = kvPerRequestBytes / BYTES_PER_GB / tp;
+  const kvPerRequestGB = single.perGPU.kv;
   if (kvPerRequestGB <= 0) return 0;
 
   // vLLM's PagedAttention allocates KV in fixed-size blocks (default 16 tokens)

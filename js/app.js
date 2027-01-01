@@ -179,11 +179,20 @@ function update() {
 
   // KV / token + arch summary panel.
   $("kv-per-token").textContent = formatBytes(single.kvPerTokenBytes);
-  const kvLayers = model.arch.kv_layers != null ? model.arch.kv_layers : model.arch.num_layers;
-  const layerLabel = model.arch.kv_layers != null ? `L_kv (${kvLayers} of ${model.arch.num_layers})` : `L (${model.arch.num_layers})`;
-  $("kv-per-token-help").textContent = `2 · ${layerLabel} · n_kv (${model.arch.num_kv_heads}) · d_h (${model.arch.head_dim}) · ${KV_BYTES[kvQuant]} B`;
+  $("kv-per-token-help").textContent = kvHelpText(model.arch, kvQuant, contextLength);
   $("arch-summary").innerHTML = archSummaryHTML(model);
   $("notes").innerHTML = notesHTML(model, weightQuant, attentionMethod, numGPUs, contextLength);
+}
+
+function kvHelpText(arch, kvQuant, contextLength) {
+  if (!arch.cache) {
+    return `2 · L (${arch.num_layers}) · n_kv (${arch.num_kv_heads}) · d_h (${arch.head_dim}) · ${KV_BYTES[kvQuant]} B`;
+  }
+  const growth = contextLength * kvCachePerTokenBytes(arch, kvQuant);
+  const extra = kvPerRequestBytes(arch, kvQuant, contextLength) - growth;
+  return extra > 0
+    ? `Growth per token at long context, plus ${formatBytes(extra)} per request for layers with a bounded cache.`
+    : `Sum over this model's ${arch.num_layers} layers; see the notes for what each layer caches.`;
 }
 
 function drawBar({ weights, kv, activations, overhead, capacity }) {
@@ -231,6 +240,45 @@ function archSummaryHTML(model) {
     .join("");
 }
 
+// Explain where the cache differs from "K and V for every layer and token".
+function cacheNotes(arch) {
+  const notes = [];
+  const layout = arch.cache || [];
+  if (arch.attention_type === "mla") {
+    notes.push(
+      `Uses <b>MLA</b> (Multi-head Latent Attention): each layer caches one compressed latent vector per token instead of separate keys and values for every head.`,
+    );
+  }
+  const windows = [...new Set(layout.filter((g) => g.window).map((g) => g.window))];
+  if (windows.length > 0) {
+    notes.push(
+      `Uses <b>sliding-window attention</b>: some layers keep only the last <b>${windows.map((w) => w.toLocaleString()).join(" / ")}</b> tokens, so their cache stops growing there.`,
+    );
+  }
+  const stateBytes = layout.reduce((sum, g) => sum + g.layers * (g.state_bytes || 0), 0);
+  if (stateBytes > 0) {
+    notes.push(
+      `Some layers keep a <b>fixed-size state</b> instead of a growing cache: ${formatBytes(stateBytes)} per request, whatever the context length.`,
+    );
+  }
+  if (layout.some((g) => g.bytes)) {
+    const all = layout.every((g) => !g.dim);
+    notes.push(
+      `vLLM stores ${all ? "this model's cache" : "the sparse-attention index keys"} in a fixed format, so the KV precision setting ${all ? "has no effect here" : "doesn't change that part"}.`,
+    );
+  }
+  return notes;
+}
+
+// Models that ship pre-quantized: show the real size and the closest setting.
+function nativeCheckpointNote(model) {
+  const nativeGB = model.native.bytes / BYTES_PER_GB;
+  const [label] = [["FP8", "fp8"], ["INT4", "int4"]]
+    .map(([name, quant]) => [name, Math.abs(weightMemoryGB(model.parameters, quant) - nativeGB)])
+    .sort((a, b) => a[1] - b[1])[0];
+  return `The published checkpoint is <b>${model.native.format}</b> with <b>${formatGB(nativeGB)}</b> of weights on the GPU. <b>${label}</b> is the closest weight setting.`;
+}
+
 function notesHTML(model, quant, attention, numGPUs, ctx) {
   const notes = [];
   if (model.arch.type === "moe") {
@@ -238,17 +286,14 @@ function notesHTML(model, quant, attention, numGPUs, ctx) {
       `MoE: weights are sized for the full <b>${formatParams(model.parameters)}</b> parameter set (all experts must live in VRAM). Compute uses ~${formatParams(model.active_parameters || model.parameters)} active.`,
     );
   }
-  if (model.arch.attention_type === "mla") {
+  notes.push(...cacheNotes(model.arch));
+  if (model.note) notes.push(model.note);
+  if (model.host_ram) {
     notes.push(
-      `Uses <b>MLA</b> (Multi-head Latent Attention). KV cache estimate is conservative; actual cache is the compressed latent and is typically smaller than shown.`,
+      `vLLM keeps this model's n-gram embedding tables in <b>CPU RAM</b>: plan for another <b>${formatGB(model.host_ram / BYTES_PER_GB)}</b> of host memory. They are not part of the VRAM estimate.`,
     );
   }
-  if (model.arch.attention_type === "hybrid") {
-    const ratio = model.arch.kv_layers != null ? `${model.arch.kv_layers} of ${model.arch.num_layers}` : "a subset";
-    notes.push(
-      `Uses <b>hybrid attention</b> — only the full-attention layers (<b>${ratio}</b>) contribute to the KV cache; the rest are linear/recurrent. KV is sized accordingly.`,
-    );
-  }
+  if (model.native) notes.push(nativeCheckpointNote(model));
   if (attention === "standard" && ctx >= 4096) {
     notes.push(
       `<b>Standard attention</b> grows quadratically with context length. At ${ctx.toLocaleString()} tokens the activation column dominates — switch to FlashAttention or PagedAttention.`,
