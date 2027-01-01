@@ -63,7 +63,7 @@ total = weights + kv_cache + activations + overhead
 | ------------ | ---------------------------------------------------- |
 | weights      | `N_params * bytes_per_param`                         |
 | kv per token | `2 * num_layers * num_kv_heads * head_dim * bytes_kv`|
-| kv cache     | `tokens_in_flight * kv_per_token`                    |
+| kv cache     | `requests * tokens_per_request * kv_per_token`       |
 | activations  | `B * S * (hidden + intermediate) * bytes_act`        |
 | overhead     | `0.05 * (w + kv + act) + ~0.8 GB CUDA ctx per GPU`   |
 
@@ -71,8 +71,20 @@ Notes that the implementation gets right:
 
 - **GQA / MHA** — KV cache uses `num_kv_heads`, not `num_heads`. Llama 3.1 70B
   has 8 KV heads (not 64), so the cache is 8x smaller than naive MHA.
-- **MLA** (DeepSeek V3) — flagged as a conservative upper bound; real cache is
-  the compressed latent and is typically smaller than shown.
+- **MLA** (DeepSeek V3, Kimi K2, GLM-5) — sized as what vLLM stores: one latent
+  vector of `kv_lora_rank + qk_rope_head_dim` elements per layer and token. For
+  DeepSeek V3 that is 69 KB per token. Models with sparse attention (DSA) add
+  132 bytes per index layer.
+- **Sliding window** (Gemma, gpt-oss, Llama 4) — windowed layers stop growing
+  once their window is full; only the full-attention layers scale with context.
+- **Hybrid / recurrent** (Qwen3.5, Nemotron 3, Kimi K3) — recurrent layers hold a
+  fixed state per request. It is counted twice because vLLM keeps a second copy
+  for prefix caching.
+- **Pre-quantized releases** (gpt-oss, Kimi K2.6, DeepSeek V4) — the notes show
+  the real size of the published checkpoint next to the formula's estimate.
+- **Draft and n-gram weights** — MTP/draft heads are left out because vLLM only
+  loads them for speculative decoding, and n-gram tables because vLLM keeps them
+  in CPU RAM (the notes show how much).
 - **MoE** (Mixtral, Qwen3-A3B/A22B, Llama 4) — weights are sized for *all*
   experts since they must live in VRAM; only compute uses the active subset.
 - **Attention method** — standard attention pays an `O(N²)` score-matrix term;
@@ -81,8 +93,9 @@ Notes that the implementation gets right:
   "fits comfortably".
 - **Tensor parallelism** — splits weights, KV, and activations evenly across
   GPUs and adds a small NCCL workspace per GPU.
-- **vLLM `gpu_memory_utilization`** — defaults to 0.9 (vLLM's default), so the
-  available budget is `vram * 0.9`.
+- **vLLM `gpu_memory_utilization`** — starts at a cautious 0.9, so the available
+  budget is `vram * 0.9`. vLLM 0.36 itself defaults to 0.92, or to the whole GPU
+  when its extensible KV cache is on (the default on CUDA and ROCm).
 
 ## Adding a new model
 
@@ -105,13 +118,36 @@ straight from the model's Hugging Face `config.json`:
     intermediate_size: 14336,
     vocab_size: 128256,
     max_position_embeddings: 32768,
-    attention_type: "gqa",    // "mha" | "gqa" | "mla"
+    attention_type: "gqa",    // "mha" | "gqa" | "mla" | "swa" | "hybrid" | ...
   },
 }
 ```
 
 For MoE models add `active_parameters`, `num_experts`, and
 `num_experts_per_token`.
+
+Take `parameters` from the safetensors headers, without MTP/draft heads or
+n-gram tables. If the release isn't BF16, add
+`native: { format: "FP8", bytes: 681.5e9 }`.
+
+If the model doesn't cache K and V for every layer and token, describe its cache
+with `arch.cache`, a list of layer groups:
+
+```js
+cache: [
+  { layers: 12, dim: 1024 },              // elements per token, at the KV dtype
+  { layers: 12, dim: 1024, window: 128 }, // keeps only the last 128 tokens
+  { layers: 21, bytes: 132 },             // fixed format, in bytes per token
+  { layers: 30, state_bytes: 4292608 },   // fixed state per request
+]
+```
+
+`dim` is `2 * num_kv_heads * head_dim` for ordinary attention and
+`kv_lora_rank + qk_rope_head_dim` for MLA.
+
+GPU presets live in the same file. Name the card by the size it is sold as, and
+set `vram` to what the device reports (`nvidia-smi`, in GiB) when that is lower:
+an L4 is a 24 GB card, but vLLM sees 22.5.
 
 ## Reference values used for sanity-checking
 
@@ -122,6 +158,7 @@ For MoE models add `active_parameters`, `num_experts`, and
 | Llama 3.3 70B FP16 weights        | 131.5 GB   | ~131 GB  |
 | Llama 3.3 70B KV / token (FP16)   | 320 KB     | 320 KB   |
 | Mistral 7B FP16 weights           | 13.5 GB    | ~13.5 GB |
+| DeepSeek V3 KV / token (FP16)     | 68.63 KB   | 61 layers * 576 * 2 B |
 
 ## Limitations
 
@@ -131,6 +168,10 @@ These are rough estimates. The numbers do not account for:
 - activation recomputation in the prefill path
 - speculative decoding draft-model overhead
 - quantized-KV cache reorder buffers
+- sliding-window headroom during prefill: vLLM's startup log reserves the window
+  plus the tokens in flight, so it reports lower concurrency for these models
+- packed FP8 KV formats on sparse-attention models, which need a little more than
+  1 byte per element
 - driver / vLLM version-specific allocator behavior
 
 If your real-world OOM is within ~10% of the calculator's prediction, that's
